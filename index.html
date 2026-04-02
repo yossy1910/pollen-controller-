@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>花粉予兆 配信コントローラー</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@300;400;500;700;900&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#f8fafc;color:#1e293b;font-family:'Noto Sans JP','Helvetica Neue',sans-serif}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/recharts/2.12.7/Recharts.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.9/babel.min.js"></script>
+<script type="text/babel">
+const {useState,useMemo} = React;
+const {ComposedChart,Bar,Line,XAxis,YAxis,CartesianGrid,Tooltip,ResponsiveContainer,Cell,ReferenceLine,BarChart} = Recharts;
+
+/* ============================================================
+   共通定義
+   ============================================================ */
+const TIERS=[
+  {id:"OFF",lo:0,hi:3,mult:0.3,color:"#94a3b8",bg:"#f8fafc",desc:"最小配信。ブランド維持",media:{video:15,display:35,listing:50},cr:"ブランド認知"},
+  {id:"STANDBY",lo:4,hi:10,mult:0.5,color:"#10b981",bg:"#ecfdf5",desc:"啓発クリエイティブ投下",media:{video:25,display:40,listing:35},cr:"啓発・予防"},
+  {id:"BOOST",lo:11,hi:30,mult:0.8,color:"#f59e0b",bg:"#fffbeb",desc:"出稿強化。予防訴求",media:{video:40,display:35,listing:25},cr:"予防訴求"},
+  {id:"MAX",lo:31,hi:60,mult:1.0,color:"#ef4444",bg:"#fef2f2",desc:"出稿最大化。症状訴求",media:{video:50,display:30,listing:20},cr:"症状訴求"},
+  {id:"SURGE",lo:61,hi:999,mult:1.2,color:"#ec4899",bg:"#fdf2f8",desc:"緊急追加。予備費投下",media:{video:55,display:30,listing:15},cr:"即効・初期療法"},
+];
+const getTier=(v)=>TIERS.find(t=>v>=t.lo&&v<=t.hi)||TIERS[0];
+
+const BANDS=[
+  {id:"midnight",name:"深夜",hours:[0,1,2,3,4],color:"#64748b"},
+  {id:"early",name:"早朝",hours:[5,6,7],color:"#f59e0b"},
+  {id:"morning",name:"午前",hours:[8,9,10,11],color:"#ef4444"},
+  {id:"afternoon",name:"昼午後",hours:[12,13,14,15],color:"#dc2626"},
+  {id:"evening",name:"夕方",hours:[16,17,18],color:"#ea580c"},
+  {id:"night",name:"夜",hours:[19,20,21,22,23],color:"#6366f1"},
+];
+const getBand=(h)=>BANDS.find(b=>b.hours.includes(h))||BANDS[0];
+const getMediaMix=(band)=>({midnight:{video:10,display:30,listing:60},early:{video:20,display:30,listing:50},morning:{video:35,display:35,listing:30},afternoon:{video:50,display:30,listing:20},evening:{video:40,display:25,listing:35},night:{video:55,display:25,listing:20}}[band]||{video:30,display:35,listing:35});
+
+const MediaBar=({label,pct,color,icon})=>(
+  React.createElement("div",{style:{display:"flex",alignItems:"center",gap:5,marginBottom:4}},
+    React.createElement("span",{style:{fontSize:9,color:"#64748b",width:72,fontFamily:"'DM Mono',monospace"}},icon," ",label),
+    React.createElement("div",{style:{flex:1,height:16,background:"#f1f5f9",borderRadius:3,overflow:"hidden"}},
+      React.createElement("div",{style:{width:pct+"%",height:"100%",background:color,borderRadius:3,display:"flex",alignItems:"center",justifyContent:"flex-end",paddingRight:5,transition:"width 0.4s"}},
+        React.createElement("span",{style:{fontSize:9,fontWeight:600,fontFamily:"'DM Mono',monospace",color:"#fff"}},pct,"%")
+      )
+    )
+  )
+);
+
+/* ============================================================
+   週間コントローラー用データ
+   ============================================================ */
+const REGION_WEEKLY={
+  tokyo:{name:"東京",color:"#ef4444",phase:"スギ↓ ヒノキ↑",
+    actual:[{week:"W2 (1/5-1/11)",total:0},{week:"W3 (1/12-1/18)",total:0},{week:"W4 (1/19-1/25)",total:0},{week:"W5 (1/26-2/1)",total:0},{week:"W6 (2/2-2/8)",total:0},{week:"W7 (2/9-2/15)",total:0},{week:"W8 (2/16-2/22)",total:4},{week:"W9 (2/23-3/1)",total:31},{week:"W10 (3/2-3/8)",total:54},{week:"W11 (3/9-3/15)",total:6},{week:"W12 (3/16-3/22)",total:20},{week:"W13 (3/23-3/29)",total:27},{week:"W14 (3/30-4/5)",total:9}],
+    forecast:[{week:"W15 (4/6-4/12)",total:5,note:"ヒノキ移行期"},{week:"W16 (4/13-4/19)",total:8,note:"ヒノキピーク接近"},{week:"W17 (4/20-4/26)",total:3,note:"シーズン終盤"}]},
+  osaka:{name:"大阪",color:"#3b82f6",phase:"ヒノキピーク",
+    actual:[{week:"W2 (1/5-1/11)",total:0},{week:"W3 (1/12-1/18)",total:0},{week:"W4 (1/19-1/25)",total:0},{week:"W5 (1/26-2/1)",total:0},{week:"W6 (2/2-2/8)",total:0},{week:"W7 (2/9-2/15)",total:0},{week:"W8 (2/16-2/22)",total:1},{week:"W9 (2/23-3/1)",total:6},{week:"W10 (3/2-3/8)",total:4},{week:"W11 (3/9-3/15)",total:2},{week:"W12 (3/16-3/22)",total:2},{week:"W13 (3/23-3/29)",total:2},{week:"W14 (3/30-4/5)",total:5}],
+    forecast:[{week:"W15 (4/6-4/12)",total:7,note:"ヒノキ本格化"},{week:"W16 (4/13-4/19)",total:10,note:"ヒノキピーク"},{week:"W17 (4/20-4/26)",total:4,note:"減少傾向"}]},
+  nagoya:{name:"名古屋",color:"#f59e0b",phase:"スギ↓ ヒノキ↑",
+    actual:[{week:"W2 (1/5-1/11)",total:0},{week:"W3 (1/12-1/18)",total:0},{week:"W4 (1/19-1/25)",total:0},{week:"W5 (1/26-2/1)",total:0},{week:"W6 (2/2-2/8)",total:0},{week:"W7 (2/9-2/15)",total:0},{week:"W8 (2/16-2/22)",total:0},{week:"W9 (2/23-3/1)",total:17},{week:"W10 (3/2-3/8)",total:14},{week:"W11 (3/9-3/15)",total:21},{week:"W12 (3/16-3/22)",total:11},{week:"W13 (3/23-3/29)",total:13},{week:"W14 (3/30-4/5)",total:6}],
+    forecast:[{week:"W15 (4/6-4/12)",total:8,note:"ヒノキ移行期"},{week:"W16 (4/13-4/19)",total:12,note:"ヒノキピーク接近"},{week:"W17 (4/20-4/26)",total:5,note:"減少傾向"}]},
+  fukuoka:{name:"福岡",color:"#8b5cf6",phase:"スギ終了 ヒノキ↑",
+    actual:[{week:"W2 (1/5-1/11)",total:0},{week:"W3 (1/12-1/18)",total:0},{week:"W4 (1/19-1/25)",total:0},{week:"W5 (1/26-2/1)",total:0},{week:"W6 (2/2-2/8)",total:0},{week:"W7 (2/9-2/15)",total:1},{week:"W8 (2/16-2/22)",total:12},{week:"W9 (2/23-3/1)",total:22},{week:"W10 (3/2-3/8)",total:5},{week:"W11 (3/9-3/15)",total:5},{week:"W12 (3/16-3/22)",total:6},{week:"W13 (3/23-3/29)",total:24},{week:"W14 (3/30-4/5)",total:9}],
+    forecast:[{week:"W15 (4/6-4/12)",total:6,note:"ヒノキ中心"},{week:"W16 (4/13-4/19)",total:3,note:"シーズン終盤"}]},
+  sendai:{name:"仙台",color:"#0891b2",phase:"スギピーク",
+    actual:[{week:"W2 (1/5-1/11)",total:0},{week:"W3 (1/12-1/18)",total:0},{week:"W4 (1/19-1/25)",total:0},{week:"W5 (1/26-2/1)",total:0},{week:"W6 (2/2-2/8)",total:1},{week:"W7 (2/9-2/15)",total:1},{week:"W8 (2/16-2/22)",total:2},{week:"W9 (2/23-3/1)",total:8},{week:"W10 (3/2-3/8)",total:17},{week:"W11 (3/9-3/15)",total:33},{week:"W12 (3/16-3/22)",total:49},{week:"W13 (3/23-3/29)",total:71},{week:"W14 (3/30-4/5)",total:12}],
+    forecast:[{week:"W15 (4/6-4/12)",total:18,note:"まだ高水準"},{week:"W16 (4/13-4/19)",total:10,note:"ヒノキへ移行"},{week:"W17 (4/20-4/26)",total:5,note:"減少傾向"}]},
+  hiroshima:{name:"広島",color:"#059669",phase:"ヒノキピーク",
+    actual:[{week:"W2 (1/5-1/11)",total:0},{week:"W3 (1/12-1/18)",total:0},{week:"W4 (1/19-1/25)",total:0},{week:"W5 (1/26-2/1)",total:0},{week:"W6 (2/2-2/8)",total:1},{week:"W7 (2/9-2/15)",total:0},{week:"W8 (2/16-2/22)",total:1},{week:"W9 (2/23-3/1)",total:7},{week:"W10 (3/2-3/8)",total:7},{week:"W11 (3/9-3/15)",total:14},{week:"W12 (3/16-3/22)",total:10},{week:"W13 (3/23-3/29)",total:17},{week:"W14 (3/30-4/5)",total:13}],
+    forecast:[{week:"W15 (4/6-4/12)",total:11,note:"ヒノキピーク"},{week:"W16 (4/13-4/19)",total:7,note:"減少開始"},{week:"W17 (4/20-4/26)",total:3,note:"シーズン終盤"}]},
+  sapporo:{name:"札幌",color:"#64748b",phase:"シラカバ前",
+    actual:[{week:"W2 (1/5-1/11)",total:0},{week:"W3 (1/12-1/18)",total:0},{week:"W4 (1/19-1/25)",total:0},{week:"W5 (1/26-2/1)",total:0},{week:"W6 (2/2-2/8)",total:1},{week:"W7 (2/9-2/15)",total:2},{week:"W8 (2/16-2/22)",total:0},{week:"W9 (2/23-3/1)",total:0},{week:"W10 (3/2-3/8)",total:2},{week:"W11 (3/9-3/15)",total:0},{week:"W12 (3/16-3/22)",total:2},{week:"W13 (3/23-3/29)",total:1},{week:"W14 (3/30-4/5)",total:3}],
+    forecast:[{week:"W15 (4/6-4/12)",total:1,note:"シラカバまだ"},{week:"W16 (4/13-4/19)",total:2,note:"シラカバ前兆"},{week:"W17 (4/20-4/26)",total:5,note:"シラカバ開始"}]},
+};
+
+/* ============================================================
+   24時間コントローラー用データ
+   ============================================================ */
+const HOURLY_DATA={
+  tokyo:{name:"東京",color:"#ef4444",weeks:{"W2-W7 (1/5-2/15)":[0,0,0.1,0.1,0,0.1,0,0,0,0.1,0.2,0.3,0.1,0.1,0.2,0.2,0.2,0.2,0.1,0.1,0.2,0.1,0.1,0],"W8 (2/16-2/22)":[0.4,0.3,0.3,0.4,0.6,0.1,0.1,0.3,0.6,0.7,0,0.6,0.6,0.7,2.1,2.4,1.4,1.0,0.6,0.9,0.6,0.4,0.4,0.1],"W9 (2/23-3/1)":[3.8,3.1,4.9,4.6,5.2,3.8,4.4,5.6,1.4,3.4,5.9,4.9,3.9,4.2,5.9,7.5,8.6,7.8,6.9,4.6,2.8,2.2,2.5,1.9],"W10 (3/2-3/8)":[1.9,2.6,3.3,4.9,6.6,6.9,5.6,5.4,4.7,5.4,11.1,13.0,14.7,17.9,14.4,14.3,14.1,10.9,6.6,4.7,3.6,2.3,2.9,2.9],"W11 (3/9-3/15)":[0.6,0.6,0.6,0.1,0.3,0,1.0,0.6,0.7,0.7,1.0,1.3,0.9,1.1,1.0,1.0,1.0,1.9,1.4,1.1,0.9,2.0,1.1,0.3],"W12 (3/16-3/22)":[1.5,1.5,3.2,5.0,5.4,3.9,3.1,2.6,1.8,1.5,1.4,2.4,1.4,1.4,3.9,5.9,6.1,4.4,2.8,1.4,1.2,2.5,1.1,0.5],"W13 (3/23-3/29)":[1.9,1.0,2.0,3.7,3.6,2.6,3.3,2.4,3.3,2.7,3.0,1.3,2.0,2.6,2.9,4.1,8.6,14.9,7.1,6.3,4.9,2.7,4.4,2.4],"W14 (3/30-4/5)":[2.3,2.3,2.0,3.0,0.7,4.7,3.7,3.0,6.0,4.7,1.0,2.3,3.3,2.7,2.0,3.3,6.7,1.7,1.0,2.7,3.0,3.0,1.0,1.3]}},
+  osaka:{name:"大阪",color:"#3b82f6",weeks:{"W2-W7 (1/5-2/15)":[0,0,0,0,0,0,0,0,0.1,0,0,0,0.2,0,0,0,0,0,0,0,0,0,0,0],"W8 (2/16-2/22)":[0.1,0,0,0,0,0,0,0,1.3,0.1,0.1,0.1,0.1,0.6,0,0.4,0.1,0.1,0.1,0.3,0,0,0.1,0.3],"W9 (2/23-3/1)":[0.2,0.1,0.4,0.2,0.5,0.4,0.5,0.6,0.5,1.2,0.6,3.8,2.1,1.2,2.2,1.9,1.5,0.8,1.0,0.2,0.8,0.1,0.4,0.2],"W10 (3/2-3/8)":[0.1,0,0,0,0,0.4,0,0.1,0.3,0.4,0.9,0.1,0.7,1.0,2.0,1.6,1.7,1.6,1.1,0.9,0.6,0,0,0.3],"W11 (3/9-3/15)":[0.1,0,0,0,0.1,0.1,0,0,0,0.1,0.4,0.3,0.7,1.0,1.1,0.6,0.1,1.3,0.3,0.3,0.6,0.3,0,0.3],"W12 (3/16-3/22)":[0.2,0.2,0.2,0.4,0.1,0,0,0,0,0,0,0.4,0.5,0.6,1.1,0.8,0.8,0.8,0.4,0.5,0.4,0.6,0.8,1.0],"W13 (3/23-3/29)":[0.3,0.3,0.4,0,0.1,0.1,0.1,0.6,0.4,0.7,0.7,0.4,1.7,0.7,1.1,0.6,0.1,0.1,0.4,0.3,0.3,0.1,0.1,0.1],"W14 (3/30-4/5)":[1.7,0.7,0.3,0,0.3,0.3,0.7,0,0.7,0,0.7,1.0,0.7,1.3,1.3,0.7,0.7,1.3,1.3,2.3,4.3,4.7,1.7,3.0]}},
+  nagoya:{name:"名古屋",color:"#f59e0b",weeks:{"W2-W8 (1/5-2/22)":[0,0,0,0,0,0,0,0,0,0,0.2,0.1,0.1,0,0.1,0.2,0.1,0.1,0.1,0.1,0.1,0.1,0,0],"W9 (2/23-3/1)":[1.0,1.1,0.8,0.4,0.9,1.1,1.9,1.8,3.5,5.9,7.6,5.1,3.2,4.4,4.5,2.8,4.6,3.8,2.9,1.5,1.9,1.0,0.9,0.8],"W10 (3/2-3/8)":[0.3,0.9,0.6,1.0,1.0,0.7,1.4,1.7,0.7,1.9,1.9,2.1,2.3,2.0,4.3,6.7,6.4,5.9,3.9,1.4,0.7,1.0,0.9,0.3],"W11 (3/9-3/15)":[0.9,0.3,0.3,0.4,0.3,0.1,0.4,0.3,0.4,0.6,1.6,1.6,2.0,5.0,4.9,12.1,9.0,11.3,8.4,5.7,2.3,2.1,0.9,0.3],"W12 (3/16-3/22)":[0.9,1.1,1.5,1.9,1.6,0.5,0.2,0.2,0.8,0.5,0.6,0.5,0.9,1.0,2.1,2.5,4.4,4.9,2.8,4.1,2.9,2.1,1.0,3.1],"W13 (3/23-3/29)":[0.6,0.3,0.1,0.9,0.7,1.3,1.4,1.1,2.6,3.1,4.3,3.0,2.6,2.9,2.3,3.1,3.4,3.3,2.7,1.9,1.9,0.7,0.9,0.4],"W14 (3/30-4/5)":[1.3,2.0,1.3,0.3,0.3,1.0,1.7,1.0,3.0,2.3,2.0,1.7,2.0,1.0,1.7,3.3,3.7,1.7,0,0,0.3,0,1.3,1.7]}},
+  fukuoka:{name:"福岡",color:"#8b5cf6",weeks:{"W2-W7 (1/5-2/15)":[0,0,0,0,0,0,0,0.2,0.2,0.2,0.2,0.3,0.1,0.1,0.3,0.2,0.2,0.2,0.2,0.1,0.1,0.2,0.1,0],"W8 (2/16-2/22)":[0.3,0.4,0.6,0.6,0.6,0.7,0.9,0.7,0.7,4.4,2.1,1.3,1.7,2.4,8.6,7.3,3.0,1.7,1.4,2.0,0.6,0.4,0.6,0.3],"W9 (2/23-3/1)":[1.9,3.4,2.4,1.8,0.4,0.5,1.1,1.0,1.1,0.6,1.4,3.1,6.0,16.1,15.2,9.6,6.5,6.5,2.0,1.6,1.4,0.5,1.2,1.6],"W10 (3/2-3/8)":[0.1,0.3,0.3,0,0.3,0.3,0.3,0.5,0.3,0.7,0.9,0.7,0.7,1.6,1.9,2.1,1.3,1.3,0.7,0.3,0.9,0.9,2.0,1.0],"W11 (3/9-3/15)":[0.3,0.3,0.3,0.1,0.6,0.3,0,1.1,0.6,0.4,0.4,0.6,1.3,1.3,1.7,0.7,0.6,0.9,1.0,0.6,0.7,1.1,0.9,0.6],"W12 (3/16-3/22)":[0.4,0.6,0.1,0.5,0.7,1.0,1.1,0.4,0.9,0.8,3.1,2.1,1.4,2.2,2.0,1.2,0.8,0.6,1.0,0.5,0.2,0.5,0.4,0],"W13 (3/23-3/29)":[0.6,0.6,1.0,7.0,5.7,2.7,2.4,4.0,3.6,1.6,2.1,3.3,5.0,9.0,9.1,5.0,3.0,4.0,2.0,1.3,0.9,0.7,0.9,1.3],"W14 (3/30-4/5)":[1.7,1.7,4.0,4.7,2.0,2.0,2.3,5.0,5.0,4.3,5.3,6.0,4.0,2.7,6.0,6.7,3.7,3.3,0.3,0,0.3,0,0,0]}},
+  sendai:{name:"仙台",color:"#0891b2",weeks:{"W2-W8 (1/5-2/22)":[0,0.1,0.1,0.1,0,0.1,0,0.1,0.2,0.1,0.2,0.2,0.3,0.3,0.1,0.3,0.2,0.2,0.2,0.1,0.1,0.5,0.1,0.2],"W9 (2/23-3/1)":[0.6,1.4,1.5,1.2,1.4,1.8,3.8,1.6,2.2,0.8,1.2,0.9,1.4,1.6,2.1,1.5,0.6,0.4,0.6,1.2,1.8,0.9,0.9,0.9],"W10 (3/2-3/8)":[1.4,0.6,2.6,1.1,0.4,1.0,0.4,1.7,3.0,8.0,5.9,7.1,3.3,2.1,4.0,4.4,2.0,2.6,2.4,1.7,1.6,1.1,0.6,0.9],"W11 (3/9-3/15)":[0.7,0.4,0.9,0.7,0.3,1.0,1.3,0.4,1.0,4.0,5.3,9.1,9.9,10.0,8.0,8.4,17.0,10.4,7.4,4.3,3.3,3.7,3.6,1.6],"W12 (3/16-3/22)":[4.1,5.4,5.9,1.6,1.9,1.8,1.0,0.9,2.6,6.0,11.4,11.4,13.8,13.2,15.1,13.4,11.4,10.2,6.1,3.0,2.9,2.8,8.9,7.8],"W13 (3/23-3/29)":[4.4,6.3,8.4,6.0,8.9,9.0,8.1,8.3,13.3,13.9,16.6,12.3,16.3,15.3,14.1,12.6,12.6,15.9,13.3,9.4,5.6,3.4,4.3,4.9],"W14 (3/30-4/5)":[4.0,3.7,5.3,5.3,8.7,6.7,11.7,10.3,10.3,6.0,3.3,3.0,3.3,3.0,2.0,1.7,0.7,0.7,1.0,1.0,1.3,1.0,1.0,2.3]}},
+  hiroshima:{name:"広島",color:"#059669",weeks:{"W2-W8 (1/5-2/22)":[0,0,0,0,0,0.1,0.2,0,0.4,0.2,0.1,0.1,0.1,0.1,0.5,0.2,0.2,0.2,0.1,0.1,0.1,0.1,0.1,0],"W9 (2/23-3/1)":[0.4,0.1,0,0.5,1.2,1.5,0.8,0.9,0.2,1.1,1.0,1.5,2.1,2.1,1.1,1.1,1.4,1.2,1.4,1.6,0.5,0.5,0.5,0.1],"W10 (3/2-3/8)":[3.4,0.3,0.1,0,0.1,0.1,0.7,0.2,0,0.4,0.7,0.4,1.1,1.3,2.6,3.3,2.7,1.7,1.7,1.4,0.7,0.9,0.7,1.3],"W11 (3/9-3/15)":[0.4,0.3,0.3,0.3,0.1,0,0,0,1.0,3.9,0.6,1.7,3.7,4.0,3.1,4.3,3.0,1.9,2.1,3.3,7.7,1.7,0.7,1.0],"W12 (3/16-3/22)":[3.8,5.3,1.1,0.4,0.4,0,0.1,1.0,3.4,0.5,1.2,0.9,0.8,0.6,0.9,3.4,0.9,1.5,0.6,3.9,1.9,0.2,0.2,1.5],"W13 (3/23-3/29)":[0,0.6,1.3,0,0.1,0.3,0.7,0.4,1.1,1.6,4.9,4.0,4.1,6.9,6.0,7.1,6.7,5.7,1.9,1.4,0.6,0.1,0.1,0],"W14 (3/30-4/5)":[0.7,0,0.3,1.0,0.7,0.3,0.7,2.0,1.3,1.0,1.3,2.7,9.7,10.3,17.0,13.3,10.0,11.0,10.7,5.0,2.0,1.0,0.7,0]}},
+  sapporo:{name:"札幌",color:"#64748b",weeks:{"W2-W10 (1/5-3/8)":[0,0,0,0,0,0,0.3,0,0,0,0,0,3.6,0,0,0,0,0,0,0,0,0.1,0,0],"W11 (3/9-3/15)":[0,0,0,0.2,0,0,0,0.2,0.2,0,0.2,0.1,0.2,0.6,0.1,0.7,0.2,0.2,0.2,0,0,0,0.1,0.2],"W12 (3/16-3/22)":[0.2,0,0.2,0.1,0.3,1.0,0.1,1.4,0.2,0.1,0.8,0.5,0.1,0.6,0.5,0.5,0.2,0.5,0.4,0.1,0.6,0.6,1.0,0.4],"W13 (3/23-3/29)":[0.1,0.1,0.1,0.1,0,0,0.1,0.1,0,0.6,0.6,0.4,0.1,0.6,0.3,0.1,0.7,0.4,0.9,0.1,0.3,0.1,0,0],"W14 (3/30-4/5)":[0.3,0,0.7,0.3,2.0,0,0,0.7,0.3,0,0.7,1.3,1.0,1.7,2.0,1.7,1.7,0.7,1.3,0.3,1.0,1.0,0,0.7]}},
+};
+
+/* ============================================================
+   メインApp（タブ切替）
+   ============================================================ */
+function App(){
+  const [tab,setTab]=useState("weekly");
+  const [region,setRegion]=useState("tokyo");
+  const [weeklyBudget,setWeeklyBudget]=useState(500);
+  const [dailyBudget,setDailyBudget]=useState(100);
+  return React.createElement("div",{style:{minHeight:"100vh",background:"#f8fafc",padding:"20px 16px"}},
+    React.createElement("div",{style:{maxWidth:1100,margin:"0 auto"}},
+      // ヘッダー
+      React.createElement("div",{style:{marginBottom:14,display:"flex",justifyContent:"space-between",alignItems:"flex-end"}},
+        React.createElement("div",null,
+          React.createElement("div",{style:{fontSize:10,letterSpacing:5,color:"#94a3b8",textTransform:"uppercase",fontFamily:"'DM Mono',monospace"}},"Pollen Signal → Digital Delivery Controller"),
+          React.createElement("h1",{style:{fontSize:22,fontWeight:900,color:"#0f172a",marginTop:4}},"花粉予兆 配信コントローラー")
+        ),
+        // タブ
+        React.createElement("div",{style:{display:"flex",gap:4}},
+          ["weekly","24h"].map(t=>React.createElement("button",{key:t,onClick:()=>setTab(t),style:{background:tab===t?"#0f172a":"#fff",color:tab===t?"#fff":"#64748b",border:"1px solid "+(tab===t?"#0f172a":"#e2e8f0"),borderRadius:8,padding:"6px 16px",cursor:"pointer",fontSize:11,fontWeight:700}},t==="weekly"?"週間シーズナリティ":"24時間デイパート"))
+        )
+      ),
+      tab==="weekly"?React.createElement(WeeklyController,{region,setRegion,budget:weeklyBudget,setBudget:setWeeklyBudget}):React.createElement(HourlyController,{region,setRegion,budget:dailyBudget,setBudget:setDailyBudget})
+    )
+  );
+}
+
+/* ============================================================
+   週間コントローラー
+   ============================================================ */
+function WeeklyController({region,setRegion,budget,setBudget}){
+  const [selIdx,setSelIdx]=useState(null);
+  const rd=REGION_WEEKLY[region];
+  const all=useMemo(()=>[...rd.actual.map(w=>({...w,type:"actual"})),...rd.forecast.map(w=>({...w,type:"forecast"}))]
+  ,[rd]);
+  const fi=selIdx!==null&&selIdx<all.length?selIdx:all.length-3;
+  const fw=all[fi];const ft=getTier(fw?.total||0);const fb=Math.round(budget*ft.mult);
+  const chartData=all.map((w,i)=>({idx:i,label:w.week.replace(/W\d+ \(/,"").replace(")",""),week:w.week,total:w.total,type:w.type,tier:getTier(w.total)}));
+  const sTotal=all.reduce((s,w)=>s+w.total,0);
+  const sBudget=all.reduce((s,w)=>s+Math.round(budget*getTier(w.total).mult),0);
+
+  return React.createElement("div",null,
+    // エリア選択
+    React.createElement("div",{style:{display:"flex",gap:5,marginBottom:12,flexWrap:"wrap"}},
+      Object.entries(REGION_WEEKLY).map(([k,v])=>React.createElement("button",{key:k,onClick:()=>{setRegion(k);setSelIdx(null)},style:{background:"#fff",border:"2px solid "+(region===k?v.color:"#e2e8f0"),borderRadius:8,padding:"5px 12px",cursor:"pointer",fontSize:12,fontWeight:700,boxShadow:region===k?"0 1px 4px "+v.color+"20":"none"}},
+        React.createElement("span",{style:{width:6,height:6,borderRadius:"50%",background:v.color,display:"inline-block",marginRight:4}}),v.name
+      ))
+    ),
+    // 予算入力
+    React.createElement("div",{style:{display:"flex",alignItems:"center",gap:8,marginBottom:12}},
+      React.createElement("span",{style:{fontSize:10,color:"#64748b"}},"週間基準予算"),
+      React.createElement("div",{style:{display:"flex",alignItems:"center",gap:3,background:"#fff",borderRadius:8,padding:"3px 8px",border:"1px solid #e2e8f0"}},
+        React.createElement("input",{type:"number",value:budget,onChange:e=>setBudget(parseInt(e.target.value)||0),style:{width:50,background:"transparent",border:"none",color:"#0f172a",fontSize:16,fontWeight:700,fontFamily:"'DM Mono',monospace",textAlign:"right",outline:"none"}}),
+        React.createElement("span",{style:{fontSize:10,color:"#94a3b8"}},"万円")
+      ),
+      React.createElement("span",{style:{fontSize:10,color:"#94a3b8",marginLeft:8}},"シーズン合計: ¥",sBudget,"万")
+    ),
+    // チャート
+    React.createElement("div",{style:{background:"#fff",border:"1px solid #e2e8f0",borderRadius:14,padding:"16px 12px 8px",marginBottom:14,boxShadow:"0 1px 3px rgba(0,0,0,0.04)"}},
+      React.createElement("div",{style:{fontSize:14,fontWeight:900,color:rd.color,marginBottom:8,paddingLeft:6}},rd.name," 週別飛散量 × 配信ティア"),
+      React.createElement(ResponsiveContainer,{width:"100%",height:220},
+        React.createElement(ComposedChart,{data:chartData,onClick:e=>{if(e?.activeTooltipIndex!=null)setSelIdx(e.activeTooltipIndex)}},
+          React.createElement(CartesianGrid,{strokeDasharray:"3 3",stroke:"#f1f5f9"}),
+          React.createElement(XAxis,{dataKey:"label",tick:{fontSize:8,fill:"#94a3b8"},interval:0,angle:-20,textAnchor:"end",height:36}),
+          React.createElement(YAxis,{tick:{fontSize:9,fill:"#94a3b8"},width:28}),
+          React.createElement(ReferenceLine,{y:31,stroke:"#ef4444",strokeDasharray:"4 4",strokeOpacity:0.3}),
+          React.createElement(ReferenceLine,{y:11,stroke:"#f59e0b",strokeDasharray:"4 4",strokeOpacity:0.2}),
+          React.createElement(Bar,{dataKey:"total",radius:[4,4,0,0],barSize:28,cursor:"pointer"},
+            chartData.map((d,i)=>React.createElement(Cell,{key:i,fill:d.tier.color,fillOpacity:d.type==="forecast"?0.4:0.85}))
+          )
+        )
+      )
+    ),
+    // テーブル
+    React.createElement("div",{style:{background:"#fff",border:"1px solid #e2e8f0",borderRadius:12,padding:"12px 14px",boxShadow:"0 1px 2px rgba(0,0,0,0.03)"}},
+      React.createElement("div",{style:{fontSize:11,fontWeight:700,marginBottom:6,color:"#334155"}},"週別配信計画"),
+      all.map((w,i)=>{
+        const t=getTier(w.total);const b=Math.round(budget*t.mult);const isS=fi===i;
+        return React.createElement("div",{key:i,onClick:()=>setSelIdx(i),style:{display:"grid",gridTemplateColumns:"130px 45px 55px 60px 60px 60px 70px",gap:2,padding:"4px 2px",borderBottom:"1px solid #f1f5f9",cursor:"pointer",background:isS?"#f8fafc":"transparent",borderLeft:isS?"3px solid "+t.color:"3px solid transparent",borderRadius:2}},
+          React.createElement("span",{style:{fontSize:10,fontWeight:600,fontFamily:"'DM Mono',monospace",color:w.type==="forecast"?"#f59e0b":"#334155"}},w.week.replace(/W\d+ /,""),w.type==="forecast"?" ⟨予⟩":""),
+          React.createElement("span",{style:{fontSize:11,fontWeight:700,fontFamily:"'DM Mono',monospace",color:t.color}},w.total),
+          React.createElement("span",{style:{fontSize:10,fontWeight:600,fontFamily:"'DM Mono',monospace",color:t.color}},t.id),
+          React.createElement("span",{style:{fontSize:9,fontFamily:"'DM Mono',monospace",color:"#7c3aed"}},"¥",Math.round(b*t.media.video/100),"万"),
+          React.createElement("span",{style:{fontSize:9,fontFamily:"'DM Mono',monospace",color:"#2563eb"}},"¥",Math.round(b*t.media.display/100),"万"),
+          React.createElement("span",{style:{fontSize:9,fontFamily:"'DM Mono',monospace",color:"#059669"}},"¥",Math.round(b*t.media.listing/100),"万"),
+          React.createElement("span",{style:{fontSize:11,fontWeight:700,fontFamily:"'DM Mono',monospace"}},"¥",b,"万")
+        );
+      })
+    )
+  );
+}
+
+/* ============================================================
+   24時間コントローラー
+   ============================================================ */
+function HourlyController({region,setRegion,budget,setBudget}){
+  const [weekKey,setWeekKey]=useState(null);
+  const [selHour,setSelHour]=useState(13);
+  const rd=HOURLY_DATA[region];
+  const wks=Object.keys(rd.weeks);
+  const aw=weekKey&&rd.weeks[weekKey]?weekKey:wks[Math.max(0,wks.length-3)];
+  const hourly=rd.weeks[aw];
+  const totalW=hourly.reduce((s,v)=>s+v,0);
+
+  const chartData=useMemo(()=>hourly.map((p,i)=>{
+    const band=getBand(i);const w=Math.max(p,0.1);
+    return{hour:i,label:i+"時",pollen:Math.round(p*10)/10,band,weight:w};
+  }),[hourly]);
+  const totalWt=chartData.reduce((s,d)=>s+d.weight,0);
+  const withBudget=chartData.map(d=>({...d,budget:Math.round(budget*d.weight/totalWt*10)/10}));
+  const focus=withBudget[selHour];const focusM=getMediaMix(focus.band.id);
+
+  return React.createElement("div",null,
+    // エリア
+    React.createElement("div",{style:{display:"flex",gap:5,marginBottom:8,flexWrap:"wrap"}},
+      Object.entries(HOURLY_DATA).map(([k,v])=>React.createElement("button",{key:k,onClick:()=>{setRegion(k);setWeekKey(null)},style:{background:"#fff",border:"2px solid "+(region===k?v.color:"#e2e8f0"),borderRadius:8,padding:"5px 12px",cursor:"pointer",fontSize:12,fontWeight:700,boxShadow:region===k?"0 1px 4px "+v.color+"20":"none"}},
+        React.createElement("span",{style:{width:6,height:6,borderRadius:"50%",background:v.color,display:"inline-block",marginRight:4}}),v.name
+      ))
+    ),
+    // 週選択
+    React.createElement("div",{style:{display:"flex",gap:4,marginBottom:12,flexWrap:"wrap",alignItems:"center"}},
+      React.createElement("span",{style:{fontSize:10,color:"#64748b",marginRight:4}},"週:"),
+      wks.map(wk=>{const isA=aw===wk;const t=rd.weeks[wk].reduce((s,v)=>s+v,0);
+        return React.createElement("button",{key:wk,onClick:()=>setWeekKey(wk),style:{background:isA?"#fff":"#f8fafc",border:"1px solid "+(isA?rd.color:"#e2e8f0"),borderRadius:6,padding:"3px 8px",cursor:"pointer",fontSize:9,fontWeight:isA?700:400,color:isA?rd.color:"#64748b"}},wk.replace(/W\d+-?W?\d* /,"")," ",React.createElement("span",{style:{fontFamily:"'DM Mono',monospace",fontWeight:600}},Math.round(t)));
+      }),
+      React.createElement("div",{style:{marginLeft:"auto",display:"flex",alignItems:"center",gap:3,background:"#fff",borderRadius:8,padding:"3px 8px",border:"1px solid #e2e8f0"}},
+        React.createElement("span",{style:{fontSize:9,color:"#94a3b8"}},"日予算"),
+        React.createElement("input",{type:"number",value:budget,onChange:e=>setBudget(parseInt(e.target.value)||0),style:{width:45,background:"transparent",border:"none",color:"#0f172a",fontSize:14,fontWeight:700,fontFamily:"'DM Mono',monospace",textAlign:"right",outline:"none"}}),
+        React.createElement("span",{style:{fontSize:9,color:"#94a3b8"}},"万円")
+      )
+    ),
+    // チャート
+    React.createElement("div",{style:{background:"#fff",border:"1px solid #e2e8f0",borderRadius:14,padding:"14px 10px 6px",marginBottom:12,boxShadow:"0 1px 3px rgba(0,0,0,0.04)"}},
+      React.createElement("div",{style:{fontSize:14,fontWeight:900,color:rd.color,marginBottom:6,paddingLeft:6}},rd.name," ",aw," — 24時間パターン"),
+      React.createElement(ResponsiveContainer,{width:"100%",height:200},
+        React.createElement(ComposedChart,{data:withBudget,onClick:e=>{if(e?.activeTooltipIndex!=null)setSelHour(e.activeTooltipIndex)}},
+          React.createElement(CartesianGrid,{strokeDasharray:"3 3",stroke:"#f1f5f9"}),
+          React.createElement(XAxis,{dataKey:"label",tick:{fontSize:8,fill:"#94a3b8"},interval:1}),
+          React.createElement(YAxis,{tick:{fontSize:9,fill:"#94a3b8"},width:25}),
+          React.createElement(Bar,{dataKey:"pollen",radius:[3,3,0,0],barSize:18,cursor:"pointer"},
+            withBudget.map((d,i)=>React.createElement(Cell,{key:i,fill:d.band.color,fillOpacity:selHour===i?0.9:0.5}))
+          )
+        )
+      )
+    ),
+    // 下段: 選択時間 + テーブル
+    React.createElement("div",{style:{display:"grid",gridTemplateColumns:"220px 1fr",gap:12}},
+      // 左パネル
+      React.createElement("div",{style:{background:"#fff",border:"2px solid "+focus.band.color+"25",borderRadius:14,padding:"16px 14px",boxShadow:"0 1px 6px "+focus.band.color+"08"}},
+        React.createElement("div",{style:{textAlign:"center"}},
+          React.createElement("div",{style:{fontSize:32,fontWeight:900,fontFamily:"'DM Mono',monospace",color:focus.band.color}},selHour,":00"),
+          React.createElement("div",{style:{fontSize:11,color:"#64748b"}},focus.band.name,"帯")
+        ),
+        React.createElement("div",{style:{padding:"10px 10px",background:"#f8fafc",borderRadius:8,margin:"10px 0"}},
+          React.createElement("div",{style:{display:"flex",justifyContent:"space-between",marginBottom:3}},React.createElement("span",{style:{fontSize:10,color:"#94a3b8"}},"花粉"),React.createElement("span",{style:{fontSize:14,fontWeight:700,fontFamily:"'DM Mono',monospace",color:focus.band.color}},focus.pollen)),
+          React.createElement("div",{style:{display:"flex",justifyContent:"space-between"}},React.createElement("span",{style:{fontSize:10,color:"#94a3b8"}},"予算"),React.createElement("span",{style:{fontSize:16,fontWeight:900,fontFamily:"'DM Mono',monospace"}},"¥",focus.budget,"万"))
+        ),
+        React.createElement(MediaBar,{label:"動画広告",pct:focusM.video,color:"#7c3aed",icon:"▶"}),
+        React.createElement(MediaBar,{label:"ディスプレイ",pct:focusM.display,color:"#2563eb",icon:"▣"}),
+        React.createElement(MediaBar,{label:"リスティング",pct:focusM.listing,color:"#059669",icon:"◎"})
+      ),
+      // テーブル
+      React.createElement("div",{style:{background:"#fff",border:"1px solid #e2e8f0",borderRadius:10,padding:"10px 12px",boxShadow:"0 1px 2px rgba(0,0,0,0.03)"}},
+        React.createElement("div",{style:{fontSize:11,fontWeight:700,marginBottom:4,color:"#334155"}},"24時間配信計画"),
+        React.createElement("div",{style:{maxHeight:320,overflowY:"auto"}},
+          withBudget.map((d,i)=>{const m=getMediaMix(d.band.id);const isS=selHour===i;
+            return React.createElement("div",{key:i,onClick:()=>setSelHour(i),style:{display:"grid",gridTemplateColumns:"36px 36px 36px 50px 50px 50px 50px",gap:2,padding:"3px 2px",borderBottom:"1px solid #f8fafc",cursor:"pointer",background:isS?"#f8fafc":"transparent",borderLeft:isS?"2px solid "+d.band.color:"2px solid transparent",borderRadius:2}},
+              React.createElement("span",{style:{fontSize:10,fontWeight:700,fontFamily:"'DM Mono',monospace"}},d.hour,":00"),
+              React.createElement("span",{style:{fontSize:8,color:d.band.color,fontWeight:600}},d.band.name),
+              React.createElement("span",{style:{fontSize:10,fontWeight:600,fontFamily:"'DM Mono',monospace",color:d.band.color}},d.pollen),
+              React.createElement("span",{style:{fontSize:8,fontFamily:"'DM Mono',monospace",color:"#7c3aed"}},"¥",Math.round(d.budget*m.video/100*10)/10,"万"),
+              React.createElement("span",{style:{fontSize:8,fontFamily:"'DM Mono',monospace",color:"#2563eb"}},"¥",Math.round(d.budget*m.display/100*10)/10,"万"),
+              React.createElement("span",{style:{fontSize:8,fontFamily:"'DM Mono',monospace",color:"#059669"}},"¥",Math.round(d.budget*m.listing/100*10)/10,"万"),
+              React.createElement("span",{style:{fontSize:10,fontWeight:700,fontFamily:"'DM Mono',monospace"}},"¥",d.budget,"万")
+            );
+          })
+        )
+      )
+    )
+  );
+}
+
+ReactDOM.render(React.createElement(App),document.getElementById("root"));
+</script>
+</body>
+</html>
